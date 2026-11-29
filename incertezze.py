@@ -1,8 +1,9 @@
-"""Libreria per Laboratorio di Segnali e Sistemi, versione 2.0.
+"""Libreria per Laboratorio di Segnali e Sistemi, versione 2.1.
 
 Unità SI: V, ohm, F, H, s, Hz. NumPy necessario. Per i fit usare le API originali nel notebook guida_fit.ipynb.
 metodo='conservativo': restituisce il semintervallo del limite strumentale.
 metodo='uniforme': restituisce il limite / sqrt(3), assumendo un errore uniforme.
+Per Arduino R4, metodo='uniforme' combina in quadratura i contributi standard indipendenti.
 Il limite NON è una deviazione standard e non va usato come tale senza
 una convenzione esplicita. Le funzioni statistiche richiedono incertezze standard.
 
@@ -16,13 +17,18 @@ https://assets.fluke.com/manuals/45______umeng0400.pdf
 GW Instek LCR-800 (accuratezza di base, non bilancio completo):
 https://www.gwinstek.com/en-global/products/detail/LCR-800
 
+Arduino UNO R4 Minima, ArduinoCore-renesas, cores/arduino/time.cpp (micros):
+https://github.com/arduino/ArduinoCore-renesas/blob/main/cores/arduino/time.cpp
+Renesas RA4M1 Group Datasheet, tabella Clock timing (HOCO 48 MHz):
+https://www.renesas.com/en/document/dst/ra4m1-group-datasheet
+
 Ispirato alle funzioni di Adriano Alagia, signal_analisys/error.py.
 Le specifiche dipendono dalle condizioni di misura e calibrazione reali.
 """
 import warnings
 import numpy as np
 
-__version__ = '2.0.0'
+__version__ = '2.1.0'
 __all__ = ['incertezza_standard', 'limite_strumentale', 'stima_div_verticale',
            'stima_div_orizzontale', 'oscilloscopio_tensione', 'oscilloscopio_tempo',
            'oscilloscopio_frequenza', 'dsox1102g', 'risoluzione_fluke',
@@ -30,7 +36,7 @@ __all__ = ['incertezza_standard', 'limite_strumentale', 'stima_div_verticale',
            'lcr819', 'incertezza_media',
            'lsb_adc', 'incertezza_quantizzazione', 'incertezza_combinata',
            'propaga_incertezza', 'propaga_limite', 'chi_quadro',
-           'chi_quadro_ridotto']
+           'chi_quadro_ridotto', 'arduino_r4_tempo', 'arduino_r4_frequenza']
 
 
 def _numero(x, nome, minimo=None):
@@ -372,3 +378,59 @@ def chi_quadro_ridotto(y, y_modello, sigma, n_parametri):
         raise ValueError('Numero di parametri non valido')
     return chi_quadro(y, y_modello, sigma)/(len(y)-n_parametri)
 
+
+
+# 5. ARDUINO UNO R4 MINIMA — temporizzazione con micros()
+
+def arduino_r4_tempo(t_tot, *, percentuale_clock=1.0, risoluzione=1e-6,
+                    metodo='conservativo'):
+    """Incertezza sulla durata fra due letture di micros(), in secondi.
+
+    t_tot e risoluzione in secondi. percentuale_clock in percento (1 = 1%).
+    Default condizionato: HOCO a 48 MHz, VCC 1.8–5.5 V, temperatura
+    da -20 a 85 °C (datasheet RA4M1, 47.52–48.48 MHz).
+    Verificare sorgente clock, versione del core e condizioni reali.
+    La risoluzione predefinita di 1 us e' quella del valore intero restituito
+    da micros() nel core Arduino Renesas; non equivale ad accuratezza assoluta.
+    Per la differenza di due letture si assume cautelativamente un limite
+    complessivo di una risoluzione, modellato come uniforme.
+    conservativo: somma dei limiti (modello linearizzato del clock).
+    uniforme: quadratura dei contributi standard, assunti indipendenti.
+    Non include jitter, latenza, errori software o variabilita' fra acquisizioni.
+    Il contributo di clock e' comune ai campioni e non diminuisce come 1/sqrt(N).
+    """
+    t = _numero(t_tot, 't_tot', 0)
+    if t == 0:
+        raise ValueError('Durata strettamente positiva richiesta')
+    p = _numero(percentuale_clock, 'percentuale_clock', 0)
+    r = _numero(risoluzione, 'risoluzione', 0)
+    if p >= 100 or r == 0:
+        raise ValueError('Percentuale < 100 e risoluzione positiva richieste')
+    delta_clock = (p/100)*t
+    if metodo == 'conservativo':
+        return r + delta_clock
+    if metodo == 'uniforme':
+        return float(np.hypot(r, delta_clock)/np.sqrt(3))
+    raise ValueError("metodo: 'conservativo' oppure 'uniforme'")
+
+
+def arduino_r4_frequenza(t_tot, n_campioni, *, percentuale_clock=1.0,
+                        risoluzione=1e-6, metodo='conservativo'):
+    """Incertezza su f = n_campioni/t_tot, in Hz; durata in secondi.
+    n_campioni e' il numero esatto di iterazioni del ciclo temporizzato.
+    Usa arduino_r4_tempo con le medesime ipotesi e propaga al primo ordine:
+    u_f = (n_campioni/t_tot**2)*u_t.
+    Non stima la dispersione degli intervalli fra campioni.
+    """
+    if (not isinstance(n_campioni, (int, np.integer))
+            or isinstance(n_campioni, (bool, np.bool_)) or n_campioni <= 0):
+        raise ValueError('Numero di campioni intero positivo richiesto')
+    t = _numero(t_tot, 't_tot', 0)
+    u_t = arduino_r4_tempo(t, percentuale_clock=percentuale_clock,
+                          risoluzione=risoluzione, metodo=metodo)
+    if u_t >= t:
+        raise ValueError('Propagazione non valida: incertezza >= durata')
+    if u_t/t > 0.1:
+        warnings.warn('Incertezza relativa elevata: propagazione lineare poco precisa',
+                      stacklevel=2)
+    return n_campioni*u_t/t**2
