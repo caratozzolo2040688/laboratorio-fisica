@@ -1,6 +1,6 @@
-"""Libreria per Laboratorio di Segnali e Sistemi, versione 1.1.
+"""Libreria per Laboratorio di Segnali e Sistemi, versione 2.0.
 
-Unità SI: V, ohm, F, H, s, Hz. NumPy necessario; SciPy per i fit.
+Unità SI: V, ohm, F, H, s, Hz. NumPy necessario. Per i fit usare le API originali nel notebook guida_fit.ipynb.
 metodo='conservativo': restituisce il semintervallo del limite strumentale.
 metodo='uniforme': restituisce il limite / sqrt(3), assumendo un errore uniforme.
 Il limite NON è una deviazione standard e non va usato come tale senza
@@ -22,15 +22,15 @@ Le specifiche dipendono dalle condizioni di misura e calibrazione reali.
 import warnings
 import numpy as np
 
-__version__ = '1.1.0'
+__version__ = '2.0.0'
 __all__ = ['incertezza_standard', 'limite_strumentale', 'stima_div_verticale',
            'stima_div_orizzontale', 'oscilloscopio_tensione', 'oscilloscopio_tempo',
            'oscilloscopio_frequenza', 'dsox1102g', 'risoluzione_fluke',
            'fluke_tensione_dc', 'fluke_tensione_ac', 'fluke_resistenza', 'fluke45',
-           'lcr819', 'media', 'deviazione_standard', 'incertezza_media',
+           'lcr819', 'incertezza_media',
            'lsb_adc', 'incertezza_quantizzazione', 'incertezza_combinata',
            'propaga_incertezza', 'propaga_limite', 'chi_quadro',
-           'chi_quadro_ridotto', 'retta', 'fit_lineare', 'fit_funzione']
+           'chi_quadro_ridotto']
 
 
 def _numero(x, nome, minimo=None):
@@ -278,20 +278,10 @@ def lcr819(valore, *, percentuale, digit=0, risoluzione=0, extra=0,
 
 # 3. STATISTICA E QUANTIZZAZIONE
 
-def media(dati):
-    """Media aritmetica di misure ripetute."""
-    return float(np.mean(_campione(dati)))
-
-
-def deviazione_standard(dati):
-    """Deviazione standard campionaria, N-1."""
-    return float(np.std(_campione(dati, 2), ddof=1))
-
-
 def incertezza_media(dati):
     """Incertezza standard della media: s/sqrt(N), per misure indipendenti."""
     dati = _campione(dati, 2)
-    return deviazione_standard(dati)/np.sqrt(len(dati))
+    return float(np.std(dati, ddof=1)/np.sqrt(len(dati)))
 
 
 def lsb_adc(V_range, bit):
@@ -353,7 +343,7 @@ def propaga_limite(derivate, delta):
     return float(np.sum(np.abs(J)*d))
 
 
-# 4. FIT E CHI-QUADRO
+# 4. CHI-QUADRO
 
 def _sigma_fit(sigma, N):
     s = _array(sigma, 'sigma')
@@ -382,33 +372,3 @@ def chi_quadro_ridotto(y, y_modello, sigma, n_parametri):
         raise ValueError('Numero di parametri non valido')
     return chi_quadro(y, y_modello, sigma)/(len(y)-n_parametri)
 
-
-def retta(x, m, q):
-    """Modello lineare y = m*x + q."""
-    return m*np.asarray(x)+q
-
-
-def fit_funzione(funzione, x, y, sigma=None, *, p0=None, absolute_sigma=True, **kwargs):
-    """Fit con scipy.optimize.curve_fit (incertezze solo su y).
-    Restituisce parametri, covarianza. sigma=None: fit non pesato e covarianza
-    stimata dai residui; con sigma standard nota, absolute_sigma=True.
-    Con absolute_sigma=False la covarianza è riscalata dal chi-quadro ridotto.
-    Non include errori su x, né correlazioni fra osservazioni.
-    """
-    from scipy.optimize import curve_fit
-    x, y = _campione(x, 2), _campione(y, 2)
-    if x.shape != y.shape:
-        raise ValueError('x e y devono avere stessa dimensione')
-    s = None if sigma is None else _sigma_fit(sigma, len(y))
-    return curve_fit(funzione, x, y, p0=p0, sigma=s,
-                     absolute_sigma=absolute_sigma if s is not None else False, **kwargs)
-
-
-def fit_lineare(x, y, sigma=None, *, absolute_sigma=True):
-    """Fit y=m*x+q; ritorna array [m,q] e matrice covarianza 2x2.
-    Incertezze parametri: np.sqrt(np.diag(cov)). Almeno 3 punti.
-    """
-    x, y = _campione(x, 3), _campione(y, 3)
-    if np.ptp(x) == 0:
-        raise ValueError('x deve contenere almeno due valori distinti')
-    return fit_funzione(retta, x, y, sigma, absolute_sigma=absolute_sigma)
